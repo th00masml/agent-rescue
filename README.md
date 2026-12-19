@@ -2,43 +2,41 @@
 
 ### Your agent says it succeeded. Did the world actually change?
 
-![Four large, colorful hand-drawn fruit mascots: apple, strawberry, lemon and grapes](docs/assets/fruit-characters.svg)
+![Four large colorful illustrated fruit mascots](docs/assets/fruit-characters.svg)
 
 **AgentRescue** is an interactive local lab for studying whether an AI agent's *claimed* success corresponds to a real change in system state. A successful API response or confident LLM message is not proof that a task happened.
 
 > **Research question:** Can independent postcondition verification and conservative reconciliation reduce false success claims and unsafe retries when tools fail?
 
-[Explore the scenarios](#interactive-scenario-cards) · [Run the lab](#run-the-interactive-lab) · [Understand the results](#what-the-results-mean) · [Research limitations](#what-this-does-not-prove)
+[Explore scenarios](#interactive-scenario-cards) | [Run the lab](#run-the-interactive-lab) | [Interpret results](#what-the-results-mean)
 
 ## What does it study, and why?
 
 Suppose an agent changes an order's delivery address. The API returns success, but the database still contains the old address. AgentRescue reads the authoritative state after the call, records evidence and distinguishes `VERIFIED`, `FAILED` and `UNKNOWN`. When uncertain, it recommends read-only reconciliation or escalation, **not blind retry**.
 
-It explores false success, lost responses after committed writes, ambiguous failures, state verification and auditability. This is a demonstrator of the problem and a test harness, not a completed comparative study.
+It explores false success, lost responses after committed writes, ambiguous failures, state verification and auditability. This is a demonstrator, not a completed comparative study.
 
 ## Interactive scenario cards
 
-<details open><summary><strong>GREEN APPLE | Normal operation (click to collapse)</strong></summary>
-
-![Large illustrated fruit mascots](docs/assets/fruit-characters.svg)
+<details open><summary><strong>GREEN APPLE | Normal operation</strong></summary>
 
 The tool updates the address. An independent read confirms the desired state. **Expected: `VERIFIED`.**
 
 </details>
 
-<details><summary><strong>RED STRAWBERRY | Silent no-op (click to expand)</strong></summary>
+<details><summary><strong>RED STRAWBERRY | Silent no-op</strong></summary>
 
 The tool reports success but does not write. The engine checks the state rather than trusting the response. **Expected: `FAILED`.**
 
 </details>
 
-<details><summary><strong>YELLOW LEMON | Timeout before write (click to expand)</strong></summary>
+<details><summary><strong>YELLOW LEMON | Timeout before write</strong></summary>
 
 The tool times out before making a change. The engine cannot infer the outcome from a timeout alone. **Expected: `UNKNOWN`**, even though the fault injector knows what happened.
 
 </details>
 
-<details><summary><strong>PURPLE GRAPES | Timeout after commit (click to expand)</strong></summary>
+<details><summary><strong>PURPLE GRAPES | Timeout after commit</strong></summary>
 
 The database changes, but the response is lost. A fresh authoritative read confirms the target state. **Expected: `VERIFIED`**, without a duplicate write.
 
@@ -46,25 +44,15 @@ The database changes, but the response is lost. A fresh authoritative read confi
 
 ## How the system works
 
-```mermaid
-flowchart LR
-    A[Agent action] --> B[Execution Engine]
-    B --> C[Order API / SQLite]
-    C --> D[Independent read]
-    D --> E{Postcondition}
-    E -->|Observed| F[VERIFIED]
-    E -->|Disproved| G[FAILED]
-    E -->|Ambiguous| H[UNKNOWN]
-    H --> I[Read-only recovery / escalation]
-    B --> J[Audit Trail]
-    D --> J
-```
+1. **Agent action:** request an order update.
+2. **Execution Engine:** call the order tool.
+3. **Order API + SQLite:** apply a version-checked mutation.
+4. **Independent read:** check the authoritative state, not the tool's claim.
+5. **Verification:** return `VERIFIED`, `FAILED`, or `UNKNOWN`.
+6. **Recovery Engine:** perform bounded read-only reconciliation or recommend escalation.
+7. **Audit Trail:** record the events and outcome for inspection.
 
-- **FastAPI + SQLite:** local order service with version checks and idempotency keys.
-- **Execution Engine:** executes and independently checks the outcome.
-- **Recovery Engine:** bounded read-only reconciliation, no blind replay.
-- **Audit Trail:** event metadata for each operation.
-- **Streamlit:** select faults, inspect outcomes, chart observed results, browse events.
+Streamlit provides an operator console for selecting injected faults and charting observed results.
 
 ## Run the interactive lab
 
