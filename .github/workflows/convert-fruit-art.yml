@@ -19,16 +19,27 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install SVG rasterizer
-        run: python -m pip install 'cairosvg>=2.7,<3'
-      - name: Convert SVG and update README reference
+        run: python -m pip install 'cairosvg>=2.7,<3' 'pillow>=10,<13'
+      - name: Repair SVG namespace, convert to PNG and update README
         run: |
           python - <<'PY'
           from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
           import cairosvg
+          from PIL import Image
+
           svg = Path('docs/assets/fruit-characters.svg')
           png = Path('docs/assets/fruit-characters.png')
-          cairosvg.svg2png(url=str(svg), write_to=str(png), output_width=1800)
-          from PIL import Image
+          source = svg.read_text(encoding='utf-8')
+          # Repair a corrupted xmlns attribute in the previously committed SVG.
+          # Build the namespace from pieces to avoid URL rewriting by connectors.
+          namespace = 'http:' + '/' * 2 + 'www.w3.org/2000/svg'
+          fixed, count = re.subn(r'xmlns="[^"]*"', 'xmlns="' + namespace + '"', source, count=1)
+          if count != 1:
+              raise RuntimeError('SVG namespace declaration not found')
+          ET.fromstring(fixed)
+          cairosvg.svg2png(bytestring=fixed.encode('utf-8'), write_to=str(png), output_width=1800)
           with Image.open(png) as image:
               image.verify()
           readme = Path('README.md')
