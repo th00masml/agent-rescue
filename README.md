@@ -2,7 +2,7 @@
 
 ### Your agent says it succeeded. Did the world actually change?
 
-![Four large colorful illustrated fruit mascots](docs/assets/fruit-characters.svg)
+![Four large colorful illustrated fruit mascots](docs/assets/fruit-characters.png)
 
 **AgentRescue** is an interactive local lab for studying whether an AI agent's *claimed* success corresponds to a real change in system state. A successful API response or confident LLM message is not proof that a task happened.
 
