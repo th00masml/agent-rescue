@@ -7,6 +7,7 @@ from rescue.order_service import OrderStore, IdempotencyConflict
 from rescue.audit import AuditJournal
 from rescue.execution import ExecutionEngine
 from rescue.recovery import RecoveryEngine
+from rescue.api.faults import FaultScenario, FaultInjectedStore
 
 app = FastAPI(title='AgentRescue Demo API', version='0.1.0')
 
@@ -20,6 +21,10 @@ class UpdateAddress(BaseModel):
 class GuardedAddress(BaseModel):
     address: str = Field(min_length=1, max_length=300)
     operation_id: str = Field(min_length=1, max_length=128)
+
+
+class FaultAddress(GuardedAddress):
+    scenario: FaultScenario
 
 
 class ReconcileAddress(GuardedAddress):
@@ -38,7 +43,7 @@ def get_journal():
 
 @app.get('/health')
 def health():
-    return {'status': 'ok'}
+    return {'status': 'ok', 'fault_demo_enabled': os.environ.get('AGENT_RESCUE_ENABLE_FAULTS') == '1'}
 
 
 @app.get('/orders/{order_id}')
@@ -62,10 +67,23 @@ def change_address(order_id: str, request: UpdateAddress):
     return result
 
 
+def serialize_execution(result):
+    return {'operation_id': result.operation_id, 'outcome': result.outcome.value, 'recovery': result.recovery.value, 'reason': result.reason, 'observed_version': result.observed_version}
+
+
 @app.post('/guarded/orders/{order_id}/address')
 def guarded_change(order_id: str, request: GuardedAddress):
     result = ExecutionEngine(get_store(), get_journal()).change_address(order_id, request.address, request.operation_id)
-    return {'operation_id': result.operation_id, 'outcome': result.outcome.value, 'recovery': result.recovery.value, 'reason': result.reason, 'observed_version': result.observed_version}
+    return serialize_execution(result)
+
+
+@app.post('/demo/orders/{order_id}/address')
+def fault_demo(order_id: str, request: FaultAddress):
+    if os.environ.get('AGENT_RESCUE_ENABLE_FAULTS') != '1':
+        raise HTTPException(status_code=404, detail='fault demo disabled')
+    store = FaultInjectedStore(get_store(), request.scenario)
+    result = ExecutionEngine(store, get_journal()).change_address(order_id, request.address, request.operation_id)
+    return {'scenario': request.scenario.value, **serialize_execution(result)}
 
 
 @app.post('/recovery/orders/{order_id}/address')
