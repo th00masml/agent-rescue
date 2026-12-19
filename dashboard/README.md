@@ -1,21 +1,20 @@
-# Streamlit operator console
+# AgentRescue Streamlit dashboard
 
-Run the API and UI in separate terminals from the repository root:
+From the repository root, install and start the local API (terminal 1):
 
 ```bash
-python -m pip install -e '.[dashboard]'
-uvicorn rescue.api.app:app --host 127.0.0.1 --port 8000
+python -m pip install -e '.[dashboard,test]'
+AGENT_RESCUE_ENABLE_FAULTS=1 uvicorn rescue.api.app:app --host 127.0.0.1 --port 8000
 ```
+
+On Windows PowerShell, set `$env:AGENT_RESCUE_ENABLE_FAULTS='1'` before running uvicorn.
+
+Start Streamlit in terminal 2:
 
 ```bash
 streamlit run dashboard/app.py --server.address 127.0.0.1
 ```
 
-Optional `AGENT_RESCUE_API` sets the base API URL (default `<scrubbed-url-domain>).
+In **Guarded execution**, select normal, silent no-op, timeout before write or timeout after write. Each invocation uses the chosen scenario for a single request; the scenario is not stored globally. Select a fresh operation ID and a target address different from the current order address for meaningful comparisons. Inspect the outcome and the Audit trail. **Read-only recovery** can reconcile without repeating a write.
 
-Tabs:
-- **Guarded execution**: run a local order-address mutation, view verification outcome and suggested recovery.
-- **Read-only recovery**: inspect authoritative state without reissuing a write.
-- **Audit trail**: inspect recorded events by operation ID.
-
-This UI makes real writes to the local demonstration database, not a fake preview. It does not provide fault injection, login, access controls, or safe deployment beyond localhost. The recovery button only reads state. Do not expose either process publicly.
+Fault injection is **off by default** and requires `AGENT_RESCUE_ENABLE_FAULTS=1` on the API. This is a deliberately unauthenticated local demo. Keep both processes bound to `127.0.0.1`, use disposable data, and never enable fault injection against real systems.

@@ -1,17 +1,19 @@
-"""Thin Streamlit operator UI for the local AgentRescue API.
-
-The dashboard does not open SQLite or mutate orders directly.
-"""
+"""Thin Streamlit operator UI for the local AgentRescue API."""
 import json
 import os
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from uuid import uuid4
-
 import streamlit as st
 
 API_URL = os.getenv('AGENT_RESCUE_API', 'http://<scrubbed-url-domain>').rstrip('/')
+SCENARIOS = {
+    'Normal operation': 'normal',
+    'HTTP success, no write': 'silent_noop',
+    'Timeout before write': 'timeout_before_write',
+    'Timeout after committed write': 'timeout_after_write',
+}
 
 
 def api(method, path, payload=None):
@@ -36,7 +38,6 @@ def api(method, path, payload=None):
 st.set_page_config(page_title='AgentRescue', page_icon='🛡️', layout='wide')
 st.title('AgentRescue | Operator Console')
 st.caption('Local demonstration only. No authentication. Do not expose to the internet.')
-
 status, health = api('GET', '/health')
 if status != 200:
     st.error(f'API offline: {health.get("detail", "unknown error")}. Start FastAPI on {API_URL}.')
@@ -63,28 +64,37 @@ else:
 
 if 'operation_id' not in st.session_state:
     st.session_state.operation_id = str(uuid4())
-if 'last_result' not in st.session_state:
-    st.session_state.last_result = None
 
 tab_execute, tab_recovery, tab_audit = st.tabs(['Guarded execution', 'Read-only recovery', 'Audit trail'])
 with tab_execute:
-    st.subheader('Verify a state-changing tool call')
-    st.info('This invokes a real write in the local demo database. The engine checks the resulting state; it does not blindly retry.')
+    st.subheader('Run a guarded tool call')
+    faults_enabled = bool(health.get('fault_demo_enabled', False))
+    if faults_enabled:
+        st.warning('Fault injection is enabled. Scenarios affect the local demo database only.')
+    else:
+        st.info('Fault injection is disabled. Set AGENT_RESCUE_ENABLE_FAULTS=1 on the API process to enable the selector.')
     with st.form('execute'):
+        scenario_label = st.selectbox('Failure scenario', list(SCENARIOS), disabled=not faults_enabled)
         target = st.text_input('Target address', 'Krakow')
         operation_id = st.text_input('Operation ID (keep for replay)', key='operation_id')
-        submitted = st.form_submit_button('Execute guarded update', type='primary')
+        submitted = st.form_submit_button('Execute scenario', type='primary')
     if submitted:
         if not target.strip() or not operation_id.strip():
             st.error('Address and operation ID are required.')
         else:
-            code, result = api('POST', f'/guarded/orders/{order_path}/address', {'address': target, 'operation_id': operation_id})
+            payload = {'address': target, 'operation_id': operation_id}
+            if faults_enabled:
+                payload['scenario'] = SCENARIOS[scenario_label]
+                path = f'/demo/orders/{order_path}/address'
+            else:
+                path = f'/guarded/orders/{order_path}/address'
+            code, result = api('POST', path, payload)
             if code == 200:
-                st.session_state.last_result = result
                 st.success(f'Outcome: {result["outcome"].upper()} | Recommended action: {result["recovery"]}')
                 st.json(result)
+                st.caption('Inspect the Audit trail tab using the same operation ID.')
             else:
-                st.error(f'Execution request failed ({code}): {result.get("detail", "unknown")}')
+                st.error(f'Execution failed ({code}): {result.get("detail", "unknown")}')
     if st.button('Generate new operation ID'):
         st.session_state.operation_id = str(uuid4())
         st.rerun()
@@ -92,8 +102,8 @@ with tab_execute:
 with tab_recovery:
     st.subheader('Reconcile without repeating the write')
     with st.form('recovery'):
-        recovery_id = st.text_input('Operation ID', value=st.session_state.operation_id, key='recovery_id')
-        recovery_target = st.text_input('Expected address', 'Krakow', key='recovery_target')
+        recovery_id = st.text_input('Operation ID', value=st.session_state.operation_id)
+        recovery_target = st.text_input('Expected address', 'Krakow')
         expected_version = st.number_input('Original version (0 = unknown)', min_value=0, step=1, value=0)
         reconcile = st.form_submit_button('Check authoritative state')
     if reconcile:
@@ -112,7 +122,7 @@ with tab_recovery:
 
 with tab_audit:
     st.subheader('Execution timeline')
-    audit_id = st.text_input('Operation ID to inspect', value=st.session_state.operation_id, key='audit_id')
+    audit_id = st.text_input('Operation ID to inspect', value=st.session_state.operation_id)
     if st.button('Load events'):
         if not audit_id.strip():
             st.error('Operation ID is required.')
