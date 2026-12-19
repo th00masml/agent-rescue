@@ -5,7 +5,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from uuid import uuid4
+import pandas as pd
 import streamlit as st
+from dashboard.metrics import summarize
 
 API_URL = os.getenv('AGENT_RESCUE_API', 'http://<scrubbed-url-domain>').rstrip('/')
 SCENARIOS = {
@@ -64,8 +66,10 @@ else:
 
 if 'operation_id' not in st.session_state:
     st.session_state.operation_id = str(uuid4())
+if 'scenario_results' not in st.session_state:
+    st.session_state.scenario_results = []
 
-tab_execute, tab_recovery, tab_audit = st.tabs(['Guarded execution', 'Read-only recovery', 'Audit trail'])
+tab_execute, tab_results, tab_recovery, tab_audit = st.tabs(['Guarded execution', 'Scenario results', 'Read-only recovery', 'Audit trail'])
 with tab_execute:
     st.subheader('Run a guarded tool call')
     faults_enabled = bool(health.get('fault_demo_enabled', False))
@@ -92,12 +96,29 @@ with tab_execute:
             if code == 200:
                 st.success(f'Outcome: {result["outcome"].upper()} | Recommended action: {result["recovery"]}')
                 st.json(result)
-                st.caption('Inspect the Audit trail tab using the same operation ID.')
+                scenario = SCENARIOS[scenario_label] if faults_enabled else 'normal'
+                st.session_state.scenario_results.append({'scenario': scenario, 'outcome': result['outcome'], 'operation_id': operation_id})
+                st.caption('Inspect Scenario results and Audit trail for this operation.')
             else:
                 st.error(f'Execution failed ({code}): {result.get("detail", "unknown")}')
     if st.button('Generate new operation ID'):
         st.session_state.operation_id = str(uuid4())
         st.rerun()
+
+with tab_results:
+    st.subheader('Observed outcomes by failure scenario')
+    st.caption('Counts from successful API responses in this browser session only. Not benchmark statistics or historical audit totals.')
+    rows = summarize(st.session_state.scenario_results)
+    if not rows:
+        st.info('No observed scenario runs yet. Execute a scenario to populate the chart.')
+    else:
+        frame = pd.DataFrame(rows).set_index('scenario')
+        st.bar_chart(frame[['verified', 'failed', 'unknown']], stack=True)
+        st.dataframe(frame, use_container_width=True)
+        st.metric('Recorded runs', len(st.session_state.scenario_results))
+        if st.button('Clear session chart'):
+            st.session_state.scenario_results = []
+            st.rerun()
 
 with tab_recovery:
     st.subheader('Reconcile without repeating the write')
