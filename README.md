@@ -115,6 +115,15 @@ AgentRescue does **not yet** establish that this strategy outperforms vanilla ag
 
 **Project ownership and direction:** AgentRescue is a project by **Bartłomiej Nawara**. The underlying idea, research motivation, project direction, key decisions and the majority of the work are his.
 
-**Use of AI:** Microsoft Copilot was used as an assisting tool during development, including support with code implementation, tests, documentation, technical writing and README presentation. Some code and text were AI-generated or AI-assisted. AI assistance does not imply independent validation of the implementation or research claims; those require testing and review.
+**Use of AI:** Microsoft Copilot was used as an assisting tool during development, including support with code implementation, tests, documentation, technical writing and README presentation. Some code and text were AI-generated or AI-assisted.
+
+**Scope of verification:** Verification is currently limited to the checks that can be evidenced by the repository and its CI runs:
+
+- **Automated checks:** The repository includes unit and HTTP integration/end-to-end-style tests for verification, storage, injected faults, recovery and audit behavior. GitHub Actions is configured to run the test suite; a green run confirms only the checks executed in that particular run, not the correctness of every possible behavior.
+- **Demonstration scenarios:** The local dashboard and fault injector are intended for inspecting expected outcomes (`VERIFIED`, `FAILED`, `UNKNOWN`) and audit records. These are controlled examples, not independent proof of reliability in production.
+- **Human review:** Project direction and acceptance of changes remain under the project owner's control. This statement does **not** claim that every AI-assisted line has received a documented manual review, or that every scenario has been manually reproduced.
+- **Not yet verified:** No independent security audit, production deployment validation, large-scale benchmark against alternative agents, or external replication of research findings is claimed.
+
+AI-generated or AI-assisted code and documentation may contain errors. Passing tests does not replace human code review, security assessment or validation with representative production workloads.
 
 *Visual in this file was generated with Microsoft Copilot.*
