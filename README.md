@@ -111,4 +111,10 @@ AgentRescue does **not yet** establish that this strategy outperforms vanilla ag
 
 **Not production-ready:** the API is unauthenticated; fault injection is disabled by default; audit and order writes are not one atomic transaction. No crash-safe coordinator or real LLM integration is included. Keep the services on `127.0.0.1` and use only disposable data.
 
+## AI assistance and authorship
+
+**Project ownership and direction:** AgentRescue is a project by **Bartłomiej Nawara**. The underlying idea, research motivation, project direction, key decisions and the majority of the work are his.
+
+**Use of AI:** Microsoft Copilot was used as an assisting tool during development, including support with code implementation, tests, documentation, technical writing and README presentation. Some code and text were AI-generated or AI-assisted. AI assistance does not imply independent validation of the implementation or research claims; those require testing and review.
+
 *Visual in this file was generated with Microsoft Copilot.*
