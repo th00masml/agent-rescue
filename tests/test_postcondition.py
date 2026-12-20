@@ -1,73 +1,77 @@
 import unittest
+from rescue import verified, Status
 
-from rescue.postcondition import Verdict, verify_postcondition
 
-
-class PostconditionTests(unittest.TestCase):
+class VerifiedTests(unittest.TestCase):
     def setUp(self):
-        self.state = {'value': 0, 'writes': 0, 'read_error': False}
+        self.value = 0
+        self.writes = 0
+        self.fail_read = False
 
     def wrap(self, action):
-        def read(target):
-            if self.state['read_error']:
-                raise ConnectionError('read unavailable')
-            return self.state['value']
-        return verify_postcondition(read, lambda observed: observed == 1)(action)
+        def read(args):
+            if self.fail_read:
+                raise ConnectionError('unavailable')
+            return self.value
+        return verified(read=read, postcondition=lambda state, args: state == args['target'])(action)
 
-    def test_success(self):
-        def write(target):
-            self.state['writes'] += 1
-            self.state['value'] = target
-        result = self.wrap(write)(1)
-        self.assertEqual(result.verdict, Verdict.VERIFIED)
+    def test_verified(self):
+        def update(target):
+            self.writes += 1
+            self.value = target
+        result = self.wrap(update)(1)
+        self.assertEqual(result.status, Status.VERIFIED)
         self.assertTrue(result.executed)
-        self.assertEqual(self.state['writes'], 1)
+        self.assertEqual(self.writes, 1)
 
-    def test_already_satisfied_skips_write(self):
-        self.state['value'] = 1
-        result = self.wrap(lambda target: self.fail('should not write'))(1)
-        self.assertEqual(result.verdict, Verdict.VERIFIED)
+    def test_skip_when_already_satisfied(self):
+        self.value = 1
+        result = self.wrap(lambda target: self.fail('unexpected write'))(target=1)
+        self.assertEqual(result.status, Status.VERIFIED)
         self.assertFalse(result.executed)
 
-    def test_silent_noop_is_failed(self):
+    def test_noop_fails(self):
         result = self.wrap(lambda target: None)(1)
-        self.assertEqual(result.verdict, Verdict.FAILED)
+        self.assertEqual(result.status, Status.FAILED)
 
-    def test_timeout_after_commit_is_verified(self):
-        def write(target):
-            self.state['writes'] += 1
-            self.state['value'] = target
-            raise TimeoutError('lost response')
-        result = self.wrap(write)(1)
-        self.assertEqual(result.verdict, Verdict.VERIFIED)
-        self.assertEqual(self.state['writes'], 1)
+    def test_timeout_after_write_verified(self):
+        def update(target):
+            self.value = target
+            raise TimeoutError('response lost')
+        self.assertEqual(self.wrap(update)(1).status, Status.VERIFIED)
 
-    def test_timeout_before_commit_is_unknown_without_retry(self):
-        def write(target):
-            self.state['writes'] += 1
-            raise TimeoutError('lost response')
-        result = self.wrap(write)(1)
-        self.assertEqual(result.verdict, Verdict.UNKNOWN)
-        self.assertEqual(self.state['writes'], 1)
+    def test_timeout_before_write_unknown_no_retry(self):
+        def update(target):
+            self.writes += 1
+            raise TimeoutError('response lost')
+        self.assertEqual(self.wrap(update)(1).status, Status.UNKNOWN)
+        self.assertEqual(self.writes, 1)
 
-    def test_unavailable_precondition_prevents_write(self):
-        self.state['read_error'] = True
-        result = self.wrap(lambda target: self.fail('should not write'))(1)
-        self.assertEqual(result.verdict, Verdict.UNKNOWN)
+    def test_pre_read_unavailable_skips_write(self):
+        self.fail_read = True
+        result = self.wrap(lambda target: self.fail('unexpected write'))(1)
+        self.assertEqual(result.status, Status.UNKNOWN)
         self.assertFalse(result.executed)
 
-    def test_unavailable_postcondition_is_unknown(self):
-        def write(target):
-            self.state['read_error'] = True
-        result = self.wrap(write)(1)
-        self.assertEqual(result.verdict, Verdict.UNKNOWN)
+    def test_post_read_unavailable(self):
+        def update(target):
+            self.fail_read = True
+        result = self.wrap(update)(1)
+        self.assertEqual(result.status, Status.UNKNOWN)
         self.assertTrue(result.executed)
 
     def test_unexpected_exception_propagates(self):
-        def write(target):
-            raise ValueError('programming bug')
+        def update(target):
+            raise ValueError('bug')
         with self.assertRaises(ValueError):
-            self.wrap(write)(1)
+            self.wrap(update)(1)
+
+    def test_dynamic_target_and_keyword_arguments(self):
+        def update(target=2):
+            self.value = target
+        result = self.wrap(update)()
+        self.assertEqual(result.status, Status.VERIFIED)
+        self.assertEqual(self.value, 2)
 
 
 if __name__ == '__main__':
