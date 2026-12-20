@@ -1,35 +1,30 @@
-# Minimal deterministic postcondition decorator
+# Minimal `@verified` API
 
-This is a small reusable alternative to adding another interactive lab. `rescue.postcondition.verify_postcondition` wraps a synchronous state-changing function with two authoritative reads and a deterministic predicate. It does not use an LLM.
+A deterministic, synchronous postcondition guard for state-changing operations. No LLM, database, implicit retry, or agent framework is required.
 
 ```python
-from rescue.postcondition import verify_postcondition
+from rescue import verified, Status
 
-orders = {'1234': 'Warsaw'}
+orders = {'1234': {'address': 'Warsaw'}}
 
-def read_order(order_id, new_address):
-    return orders[order_id]
+def get_order(order_id):
+    return orders[order_id].copy()
 
-@verify_postcondition(read_order, lambda observed: observed == 'Krakow')
-def change_address(order_id, new_address):
-    orders[order_id] = new_address
+@verified(
+    read=lambda args: get_order(args['order_id']),
+    postcondition=lambda state, args: state['address'] == args['address'],
+)
+def update_address(order_id: str, address: str):
+    orders[order_id]['address'] = address
 
-result = change_address('1234', 'Krakow')
-assert result.verdict.value == 'verified'
+result = update_address('1234', 'Krakow')
+assert result.status == Status.VERIFIED
 ```
 
-For dynamic targets, build the decorator with a predicate bound to the intended target (for example via a factory); the example deliberately fixes one target to keep the contract obvious.
+Required parameters: `read(args)` obtains authoritative state; `postcondition(state, args)` checks the intended final state. `args` is a mapping of bound function arguments, including defaults. The optional `errors` tuple specifies ambiguous transport exceptions (default: `TimeoutError`, `ConnectionError`).
 
-## Outcomes
+Return value: `VerificationResult(status, executed, reason)` where `status` is `VERIFIED`, `FAILED` or `UNKNOWN`. An already satisfied precondition skips the write. Otherwise the wrapped function runs **at most once**. The return value of the wrapped function is not returned; this API reports verification only.
 
-- `VERIFIED`: authoritative state satisfies the predicate, whether before execution or after one attempted write.
-- `FAILED`: write returned normally but the authoritative postcondition is false.
-- `UNKNOWN`: read unavailable or write raised a configured ambiguous transport exception and the postcondition was not confirmed.
+`UNKNOWN` is never an instruction to retry. Unexpected exceptions propagate. The decorator does not guarantee exactly-once behavior across crashes, concurrent callers or intervening writes. Enforce durable idempotency keys, concurrency control and atomicity in the underlying service. A matching state alone does not prove which caller caused it.
 
-No automatic retry is attempted. Unexpected exceptions propagate. The caller must not treat `UNKNOWN` as a safe-to-retry signal.
-
-## What it does not guarantee
-
-This decorator does **not** provide exactly-once execution or durable idempotency across concurrent processes, crashes, or repeated calls after intervening state changes. For production use, the backend must enforce idempotency keys, atomic constraints/transactions and concurrency control. The predicate must be authoritative and operation-specific; checking a coincidentally matching field is not proof that this particular operation committed. A verified final state is not an audit record of causal execution.
-
-Run focused tests with `python -m unittest tests.test_postcondition -v` or the full suite with `python -m unittest discover -s tests -v`.
+Run: `python -m unittest tests.test_postcondition -v`.
