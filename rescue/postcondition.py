@@ -1,57 +1,62 @@
-"""Small synchronous postcondition guard; no LLM, no implicit retries."""
+"""Deterministic synchronous postcondition verification; no automatic retries."""
 from dataclasses import dataclass
 from enum import Enum
 from functools import wraps
-from typing import Callable, Generic, TypeVar
+from inspect import signature
+from typing import Callable, Mapping, Any
 
-T = TypeVar('T')
 
-
-class Verdict(str, Enum):
+class Status(str, Enum):
     VERIFIED = 'verified'
     FAILED = 'failed'
     UNKNOWN = 'unknown'
 
 
 @dataclass(frozen=True)
-class Check(Generic[T]):
-    verdict: Verdict
+class VerificationResult:
+    status: Status
     executed: bool
-    observation: T | None = None
-    reason: str = ''
+    reason: str
 
 
-def verify_postcondition(read: Callable[..., T], satisfied: Callable[[T], bool],
-                         *, errors: tuple[type[Exception], ...] = (TimeoutError, ConnectionError)):
-    """Wrap a state-changing function with authoritative before/after reads.
+def verified(*, read: Callable[[Mapping[str, Any]], Any],
+             postcondition: Callable[[Any, Mapping[str, Any]], bool],
+             errors: tuple[type[Exception], ...] = (TimeoutError, ConnectionError)):
+    """Verify the requested final state before and after at most one write.
 
-    `read` receives the wrapped call's arguments. `satisfied` tests target state.
-    A satisfied precondition skips the write. A failed read or ambiguous write
-    never triggers a retry. Callers must ensure the predicate identifies the
-    intended operation and enforce concurrency/idempotency in their backend.
+    `read(args)` obtains authoritative state; `postcondition(state, args)`
+    checks the intended final state. `args` maps parameter names to values.
+    Only configured transport exceptions are ambiguous; other errors propagate.
+    No concurrency or durable exactly-once guarantees are implied.
     """
     def decorate(write):
+        sig = signature(write)
+
         @wraps(write)
-        def guarded(*args, **kwargs):
+        def guarded(*positional, **keywords):
+            bound = sig.bind(*positional, **keywords)
+            bound.apply_defaults()
+            args = dict(bound.arguments)
             try:
-                before = read(*args, **kwargs)
-                if satisfied(before):
-                    return Check(Verdict.VERIFIED, False, before, 'already satisfied')
+                if postcondition(read(args), args):
+                    return VerificationResult(Status.VERIFIED, False, 'already satisfied')
             except errors:
-                return Check(Verdict.UNKNOWN, False, reason='precondition read unavailable')
-            write_error = False
+                return VerificationResult(Status.UNKNOWN, False, 'precondition read unavailable')
+
+            ambiguous = False
             try:
-                write(*args, **kwargs)
+                write(*positional, **keywords)
             except errors:
-                write_error = True
+                ambiguous = True
             try:
-                after = read(*args, **kwargs)
-                if satisfied(after):
-                    return Check(Verdict.VERIFIED, True, after, 'postcondition confirmed')
+                satisfied = postcondition(read(args), args)
             except errors:
-                return Check(Verdict.UNKNOWN, True, reason='postcondition read unavailable')
-            if write_error:
-                return Check(Verdict.UNKNOWN, True, after, 'ambiguous write; no retry')
-            return Check(Verdict.FAILED, True, after, 'postcondition not satisfied')
+                return VerificationResult(Status.UNKNOWN, True, 'postcondition read unavailable')
+            if satisfied:
+                return VerificationResult(Status.VERIFIED, True, 'postcondition confirmed')
+            if ambiguous:
+                return VerificationResult(Status.UNKNOWN, True, 'ambiguous write; no retry')
+            return VerificationResult(Status.FAILED, True, 'postcondition not satisfied')
+
         return guarded
     return decorate
