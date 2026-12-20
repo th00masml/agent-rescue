@@ -19,39 +19,56 @@ class VerificationResult:
     reason: str
 
 
+class VersionConflict(Exception):
+    """Raised by a backend when its atomic compare-and-swap rejects a write."""
+
+
 def verified(*, read: Callable[[Mapping[str, Any]], Any],
              postcondition: Callable[[Any, Mapping[str, Any]], bool],
+             version: Callable[[Any], Any] | None = None,
              errors: tuple[type[Exception], ...] = (TimeoutError, ConnectionError)):
-    """Verify the requested final state before and after at most one write.
+    """Verify final state around one write; optionally pass an expected version.
 
-    `read(args)` obtains authoritative state; `postcondition(state, args)`
-    checks the intended final state. `args` maps parameter names to values.
-    Only configured transport exceptions are ambiguous; other errors propagate.
-    No concurrency or durable exactly-once guarantees are implied.
+    With `version`, decorated writes must accept keyword `expected_version`.
+    The backend MUST atomically compare that value before committing a write.
+    No retry, durable idempotency or exactly-once guarantee is provided.
     """
     def decorate(write):
         sig = signature(write)
+        if version is not None and 'expected_version' not in sig.parameters:
+            raise TypeError('version requires write(expected_version=...)')
 
         @wraps(write)
         def guarded(*positional, **keywords):
             bound = sig.bind(*positional, **keywords)
             bound.apply_defaults()
             args = dict(bound.arguments)
+            if version is not None and keywords.get('expected_version') is not None:
+                raise TypeError('expected_version is managed by @verified')
             try:
-                if postcondition(read(args), args):
+                before = read(args)
+                if postcondition(before, args):
                     return VerificationResult(Status.VERIFIED, False, 'already satisfied')
+                expected = version(before) if version is not None else None
             except errors:
                 return VerificationResult(Status.UNKNOWN, False, 'precondition read unavailable')
-
             ambiguous = False
+            conflict = False
             try:
-                write(*positional, **keywords)
+                if version is None:
+                    write(*positional, **keywords)
+                else:
+                    write(*positional, **dict(keywords, expected_version=expected))
+            except VersionConflict:
+                conflict = True
             except errors:
                 ambiguous = True
             try:
                 satisfied = postcondition(read(args), args)
             except errors:
                 return VerificationResult(Status.UNKNOWN, True, 'postcondition read unavailable')
+            if conflict:
+                return VerificationResult(Status.UNKNOWN, True, 'version conflict; no retry')
             if satisfied:
                 return VerificationResult(Status.VERIFIED, True, 'postcondition confirmed')
             if ambiguous:
